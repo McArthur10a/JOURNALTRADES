@@ -1,0 +1,10 @@
+# Tokens / secretos — NUNCA subir
+*.token
+.env
+.env.*
+secrets*.json
+
+# Sistema
+.DS_Store
+Thumbs.db
+node_modules/

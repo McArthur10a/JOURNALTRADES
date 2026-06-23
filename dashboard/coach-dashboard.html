@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coach ICT — Dashboard en vivo</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.0/dist/chart.umd.js" integrity="sha384-iU8HYtnGQ8Cy4zl7gbNMOhsDTTKX02BTXptVP/vqAWIaTfM7isw76iyZCsjL2eVi" crossorigin="anonymous"></script>
+<style>
+:root{ color-scheme: light;
+  --bg:#f7f7f5; --card:#ffffff; --ink:#1f1d1a; --muted:#6b6760; --line:#e7e4df;
+  --green:#1f9d55; --red:#d64545; --gray:#9a958c; --blue:#2b6cb0; --accent:#b85c38;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;padding:18px;}
+h1{font-size:20px;margin:0 0 2px}
+.sub{color:var(--muted);font-size:13px;margin-bottom:14px}
+.grid{display:grid;gap:12px}
+.kpis{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.kpi .label{font-size:12px;color:var(--muted);margin-bottom:6px}
+.kpi .val{font-size:26px;font-weight:700;line-height:1}
+.kpi .meta{font-size:11px;color:var(--muted);margin-top:4px}
+.charts{grid-template-columns:repeat(auto-fit,minmax(280px,1fr));margin-bottom:14px}
+.card h3{margin:0 0 10px;font-size:13px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.chartbox{position:relative;height:220px}
+.feedback{white-space:pre-wrap;line-height:1.55;font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:600}
+.pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:600}
+.long{background:#e7f5ee;color:var(--green)} .short{background:#fbeaea;color:var(--red)}
+.win{color:var(--green);font-weight:700} .loss{color:var(--red);font-weight:700} .be{color:var(--gray);font-weight:700}
+.loading{color:var(--muted);font-size:14px;padding:30px 0;text-align:center}
+.err{background:#fbeaea;color:#9b2c2c;border:1px solid #f0c2c2;border-radius:10px;padding:12px;font-size:13px}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:r 0.8s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes r{to{transform:rotate(360deg)}}
+.tag{font-size:11px;color:var(--muted)}
+.panel{margin-bottom:14px}
+.panel h3{margin-bottom:8px}
+.toggles{display:flex;flex-wrap:wrap;gap:14px}
+.toggles label{display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;user-select:none}
+.toggles input{width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
+.filters{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
+.filters .f{display:flex;flex-direction:column;gap:3px}
+.filters label{font-size:11px;color:var(--muted)}
+.filters select,.filters input{padding:6px 8px;border:1px solid var(--line);border-radius:8px;font-size:13px;background:#fff;color:var(--ink)}
+.btn{padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);font-size:13px;cursor:pointer}
+.btn:hover{background:#f0eee9}
+.hidden{display:none !important}
+</style>
+</head>
+<body>
+<h1>🎓 Coach ICT — Dashboard en vivo</h1>
+<div class="sub" id="sub">Lee tus trades del Journal de Notion en tiempo real.</div>
+
+<div class="card panel" id="cfgPanel">
+  <h3>⚙️ Qué mostrar</h3>
+  <div class="toggles" id="toggles">
+    <label><input type="checkbox" data-cfg="showRR"> R:R promedio</label>
+    <label><input type="checkbox" data-cfg="showStreak"> Racha</label>
+    <label><input type="checkbox" data-cfg="showDaily"> P&amp;L por día</label>
+    <label><input type="checkbox" data-cfg="showFilters"> Filtros (fecha y sesión)</label>
+    <label><input type="checkbox" data-cfg="showFeedback"> Retroalimentación IA</label>
+  </div>
+  <div class="filters hidden" id="filters">
+    <div class="f"><label>Sesión</label><select id="fSession"><option value="">Todas</option></select></div>
+    <div class="f"><label>Desde</label><input type="date" id="fFrom"></div>
+    <div class="f"><label>Hasta</label><input type="date" id="fTo"></div>
+    <button class="btn" id="fClear">Limpiar</button>
+  </div>
+</div>
+
+<div id="root"><div class="loading"><span class="spin"></span>Cargando trades desde Notion…</div></div>
+
+<script>
+const SEARCH_TOOL = "mcp__f243165c-5324-4db3-ae9f-992f91e17e1b__notion-search";
+const FETCH_TOOL  = "mcp__f243165c-5324-4db3-ae9f-992f91e17e1b__notion-fetch";
+const DS = "collection://4d3e0e26-2014-4cb5-a1dd-0acd7428aa36";
+
+const DEFCFG = {showRR:true, showStreak:true, showDaily:true, showFilters:false, showFeedback:true, fSession:"", fFrom:"", fTo:""};
+let cfg = loadCfg();
+function loadCfg(){ try{ return Object.assign({}, DEFCFG, JSON.parse(localStorage.getItem("coachCfg")||"{}")); }catch(e){ return Object.assign({},DEFCFG); } }
+function saveCfg(){ try{ localStorage.setItem("coachCfg", JSON.stringify(cfg)); }catch(e){} }
+
+function unwrap(r){
+  if(!r) return null;
+  if(r.structuredContent!==undefined && r.structuredContent!==null) return r.structuredContent;
+  try{ return JSON.parse(r.content[0].text); }catch(e){ return r.content && r.content[0] ? r.content[0].text : null; }
+}
+function fetchText(r){ const o=unwrap(r); if(o==null)return ""; if(typeof o==="string")return o; if(typeof o.text==="string")return o.text; return JSON.stringify(o); }
+function num(v){ const n=typeof v==="number"?v:parseFloat(v); return isFinite(n)?n:null; }
+function yes(v){ return v==="__YES__"; }
+function parsePD(v){ if(Array.isArray(v))return v; if(typeof v==="string"){ try{ const a=JSON.parse(v); return Array.isArray(a)?a:[]; }catch(e){ return v?[v]:[]; } } return []; }
+
+let ALL=[];
+
+async function loadTrades(){
+  const sr = await window.cowork.callMcpTool(SEARCH_TOOL, { query:"trade ICT LONG SHORT NAS100 setup", data_source_url:DS, page_size:25, max_highlight_length:0 });
+  const so = unwrap(sr);
+  let results = (so && so.results) ? so.results : [];
+  const seen={}; results = results.filter(r=>{ if(seen[r.id])return false; seen[r.id]=true; return true; });
+  const trades=[];
+  for(const r of results){
+    if(r.type && r.type!=="page") continue;
+    if(r.title && /plantilla/i.test(r.title)) continue;
+    try{
+      const fr = await window.cowork.callMcpTool(FETCH_TOOL, {id:r.id});
+      const m = fetchText(fr).match(/<properties>\s*([\s\S]*?)<\/properties>/);
+      if(!m) continue;
+      let props; try{ props = JSON.parse(m[1].trim()); }catch(e){ continue; }
+      const title = (props["Trade"]||r.title||"Trade");
+      if(/plantilla/i.test(title)) continue;
+      if(props["📈 Dirección"]===undefined && props["📍 Entrada"]===undefined && props["💰 Resultado"]===undefined) continue;
+      trades.push({
+        id:r.id, url:r.url, title,
+        dir: props["📈 Dirección"]||null,
+        estado: props["✅ Estado"]||null,
+        sesion: props["🕐 Sesión"]||"Sin sesión",
+        resultado: num(props["💰 Resultado"]),
+        entrada: num(props["📍 Entrada"]),
+        sl: num(props["🛑 Stop Loss"]),
+        fomo: yes(props["⚠️ FOMO"]),
+        sweep: yes(props["Liquidez/SMT"]),
+        pd: parsePD(props["🎯 PD Array usado"]),
+        fecha: props["date:📅 Fecha:start"]||null
+      });
+    }catch(e){}
+  }
+  return trades;
+}
+
+function applyFilters(trades){
+  return trades.filter(t=>{
+    if(cfg.showFilters){
+      if(cfg.fSession && t.sesion!==cfg.fSession) return false;
+      const d=(t.fecha||"").slice(0,10);
+      if(cfg.fFrom && (!d || d<cfg.fFrom)) return false;
+      if(cfg.fTo && (!d || d>cfg.fTo)) return false;
+    }
+    return true;
+  });
+}
+
+function compute(trades){
+  let wins=0,losses=0,be=0,registered=0,pnl=0,fomo=0,sweep=0,rSum=0,rCount=0;
+  const bySes={}, byPD={}, byDay={};
+  const closedSorted=[...trades].filter(t=>t.resultado!==null).sort((a,b)=>String(a.fecha||"").localeCompare(String(b.fecha||"")));
+  for(const t of trades){
+    const r=t.resultado;
+    if(r!==null){
+      registered++; pnl+=r; if(r>0)wins++; else if(r<0)losses++; else be++;
+      if(t.entrada!==null && t.sl!==null){ const risk=Math.abs(t.entrada-t.sl); if(risk>0){ rSum += r/risk; rCount++; } }
+      const d=(t.fecha||"s/f").slice(0,10); byDay[d]=(byDay[d]||0)+r;
+    }
+    if(t.fomo)fomo++; if(t.sweep)sweep++;
+    const s=t.sesion||"Sin sesión"; bySes[s]=bySes[s]||{n:0,pnl:0}; bySes[s].n++; if(r!==null)bySes[s].pnl+=r;
+    for(const p of t.pd){ byPD[p]=(byPD[p]||0)+1; }
+  }
+  // streak (final consecutive of same sign over closed, chronological)
+  let streak=0, streakType="—";
+  for(let i=closedSorted.length-1;i>=0;i--){
+    const r=closedSorted[i].resultado; if(r===0)continue;
+    const sgn=r>0?"W":"L";
+    if(streak===0){ streakType=sgn; streak=1; }
+    else if(sgn===streakType){ streak++; } else break;
+  }
+  const decided=wins+losses;
+  return { total:trades.length, registered, wins, losses, be,
+    winRate: decided?(wins/decided*100):null, pnl,
+    fomoPct: trades.length?(fomo/trades.length*100):0,
+    sweepPct: trades.length?(sweep/trades.length*100):0,
+    rrAvg: rCount? rSum/rCount : null,
+    streak, streakType, bySes, byPD, byDay };
+}
+
+function el(tag,cls,html){ const e=document.createElement(tag); if(cls)e.className=cls; if(html!==undefined)e.innerHTML=html; return e; }
+function fmt(n,d=1){ return n===null||n===undefined?"—":(Math.round(n*Math.pow(10,d))/Math.pow(10,d)); }
+
+let charts=[];
+function destroyCharts(){ charts.forEach(c=>{try{c.destroy()}catch(e){}}); charts=[]; }
+
+function render(trades, s){
+  const root=document.getElementById("root"); root.innerHTML=""; destroyCharts();
+  if(trades.length===0){
+    root.appendChild(el("div","card","<div class='loading'>Sin trades para mostrar con estos filtros. Registra operaciones o ajusta los filtros y pulsa Recargar.</div>"));
+    return;
+  }
+  document.getElementById("sub").innerHTML = trades.length+" trades · "+s.registered+" con resultado · actualizado "+new Date().toLocaleString("es");
+
+  // KPIs (base + toggles)
+  const kp=el("div","grid kpis");
+  const kpis=[
+    ["Trades", trades.length, s.registered+" con resultado", ""],
+    ["Win Rate", s.winRate===null?"—":fmt(s.winRate,0)+"%", s.wins+"W / "+s.losses+"L"+(s.be?" / "+s.be+"BE":""), ""],
+    ["P&L acumulado", (s.pnl>=0?"+":"")+fmt(s.pnl,1), "suma de resultados", s.pnl>=0?"win":"loss"]
+  ];
+  if(cfg.showRR) kpis.push(["R:R promedio", s.rrAvg===null?"—":fmt(s.rrAvg,2)+"R", "reward/riesgo medio", s.rrAvg!==null&&s.rrAvg>=0?"win":"loss"]);
+  if(cfg.showStreak) kpis.push(["Racha actual", s.streak?(s.streak+" "+s.streakType):"—", "consecutivos", s.streakType==="W"?"win":(s.streakType==="L"?"loss":"")]);
+  kpis.push(["% FOMO", fmt(s.fomoPct,0)+"%", "meta < 10%", ""]);
+  kpis.push(["Disciplina Sweep/SMT", fmt(s.sweepPct,0)+"%", "meta 100%", ""]);
+  for(const k of kpis){ const c=el("div","card kpi"); c.appendChild(el("div","label",k[0])); c.appendChild(el("div","val "+(k[3]||""),String(k[1]))); c.appendChild(el("div","meta",k[2])); kp.appendChild(c); }
+  root.appendChild(kp);
+
+  // Charts row
+  const ch=el("div","grid charts");
+  const mk=(title)=>{ const c=el("div","card"); c.appendChild(el("h3",null,title)); const b=el("div","chartbox"); const cv=el("canvas"); b.appendChild(cv); c.appendChild(b); ch.appendChild(c); return cv; };
+  const cv1=mk("Resultado"); const cv2=mk("P&L por sesión"); const cv3=mk("Uso de PD Arrays");
+  let cvDaily=null; if(cfg.showDaily) cvDaily=mk("P&L por día (barras) + acumulado (línea)");
+  root.appendChild(ch);
+
+  charts.push(new Chart(cv1,{type:"doughnut",data:{labels:["Wins","Losses","BE"],datasets:[{data:[s.wins,s.losses,s.be],backgroundColor:["#1f9d55","#d64545","#9a958c"]}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:"bottom"}}}}));
+  const sesL=Object.keys(s.bySes), sesV=sesL.map(k=>s.bySes[k].pnl);
+  charts.push(new Chart(cv2,{type:"bar",data:{labels:sesL,datasets:[{data:sesV,backgroundColor:sesV.map(v=>v>=0?"#1f9d55":"#d64545")}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}}}}));
+  const pdL=Object.keys(s.byPD), pdV=pdL.map(k=>s.byPD[k]);
+  charts.push(new Chart(cv3,{type:"bar",data:{labels:pdL.length?pdL:["—"],datasets:[{data:pdV.length?pdV:[0],backgroundColor:"#2b6cb0"}]},options:{indexAxis:"y",responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}}}}));
+  if(cvDaily){
+    const days=Object.keys(s.byDay).sort(); let cum=0; const cumA=[]; const dayV=days.map(d=>s.byDay[d]); dayV.forEach(v=>{cum+=v;cumA.push(Math.round(cum*100)/100);});
+    charts.push(new Chart(cvDaily,{data:{labels:days,datasets:[
+      {type:"bar",label:"P&L día",data:dayV,backgroundColor:dayV.map(v=>v>=0?"#1f9d55":"#d64545"),order:2},
+      {type:"line",label:"Acumulado",data:cumA,borderColor:"#2b6cb0",backgroundColor:"transparent",tension:.25,order:1}
+    ]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:"bottom"}}}}));
+  }
+
+  // Feedback
+  if(cfg.showFeedback){
+    const fb=el("div","card"); fb.appendChild(el("h3",null,"🧠 Retroalimentación del Coach"));
+    const fbBody=el("div","feedback"); fbBody.innerHTML="<span class='spin'></span>Analizando tu data…"; fb.appendChild(fbBody);
+    root.appendChild(fb); askFeedback(trades,s,fbBody);
+  }
+
+  // Table
+  const tb=el("div","card"); tb.appendChild(el("h3",null,"Últimos trades"));
+  let rows="<table><thead><tr><th>Trade</th><th>Fecha</th><th>Sesión</th><th>Dir</th><th>Resultado</th></tr></thead><tbody>";
+  const sorted=[...trades].sort((a,b)=>String(b.fecha||"").localeCompare(String(a.fecha||"")));
+  for(const t of sorted.slice(0,15)){
+    const rc=t.resultado===null?"":(t.resultado>0?"win":(t.resultado<0?"loss":"be"));
+    const dc=t.dir==="LONG"?"long":(t.dir==="SHORT"?"short":"");
+    rows+="<tr><td>"+t.title+"</td><td class='tag'>"+((t.fecha||"—").slice(0,10))+"</td><td>"+(t.sesion||"—")+"</td><td>"+(t.dir?"<span class='pill "+dc+"'>"+t.dir+"</span>":"—")+"</td><td class='"+rc+"'>"+(t.resultado===null?"—":(t.resultado>0?"+":"")+t.resultado)+"</td></tr>";
+  }
+  rows+="</tbody></table>"; tb.appendChild(el("div",null,rows)); root.appendChild(tb);
+}
+
+async function askFeedback(trades, s, target){
+  try{
+    const compact = trades.map(t=>({dir:t.dir,sesion:t.sesion,resultado:t.resultado,fomo:t.fomo,sweep:t.sweep,pd:t.pd,estado:t.estado}));
+    const prompt = "Eres un coach de trading ICT. Analiza estos trades y da retroalimentación breve en español (máx 180 palabras): "+
+      "1) Qué está haciendo bien. 2) Fugas/errores recurrentes (FOMO, sin sweep, sesión equivocada). 3) Tres acciones concretas. "+
+      "Resumen: winRate="+(s.winRate===null?"s/d":Math.round(s.winRate)+"%")+", PnL="+fmt(s.pnl,1)+", R:R="+(s.rrAvg===null?"s/d":fmt(s.rrAvg,2))+", racha="+(s.streak?s.streak+s.streakType:"s/d")+", FOMO="+Math.round(s.fomoPct)+"%, sweep="+Math.round(s.sweepPct)+"%. "+
+      "Plan flexible: TODAS las sesiones (Asia, Londres, NY AM/Lunch/PM) son válidas si cumplen condiciones; máx 2 trades/día EN TOTAL; sin sweep no hay entrada; mínimo 2 confluencias. NO penalices operar fuera de NY AM; sugiere en qué sesión rinde mejor. Sé directo.";
+    const res = await window.cowork.askClaude(prompt, compact);
+    let txt = typeof res==="string"?res:(res && (res.text||res.content||JSON.stringify(res)));
+    target.textContent = txt || "No se pudo generar la retroalimentación.";
+  }catch(e){ target.innerHTML="<span class='tag'>No se pudo generar retroalimentación ("+e.message+"). Las métricas sí están actualizadas.</span>"; }
+}
+
+function rerender(){ render(applyFilters(ALL), compute(applyFilters(ALL))); }
+
+function initControls(){
+  document.querySelectorAll('#toggles input[data-cfg]').forEach(inp=>{
+    inp.checked = !!cfg[inp.dataset.cfg];
+    inp.addEventListener('change',()=>{ cfg[inp.dataset.cfg]=inp.checked; saveCfg(); syncFilterVisibility(); rerender(); });
+  });
+  document.getElementById('fSession').addEventListener('change',e=>{ cfg.fSession=e.target.value; saveCfg(); rerender(); });
+  document.getElementById('fFrom').addEventListener('change',e=>{ cfg.fFrom=e.target.value; saveCfg(); rerender(); });
+  document.getElementById('fTo').addEventListener('change',e=>{ cfg.fTo=e.target.value; saveCfg(); rerender(); });
+  document.getElementById('fClear').addEventListener('click',()=>{ cfg.fSession="";cfg.fFrom="";cfg.fTo=""; saveCfg(); document.getElementById('fSession').value="";document.getElementById('fFrom').value="";document.getElementById('fTo').value=""; rerender(); });
+}
+function syncFilterVisibility(){ document.getElementById('filters').classList.toggle('hidden', !cfg.showFilters); }
+function fillSessions(){
+  const sel=document.getElementById('fSession'); const set=new Set(ALL.map(t=>t.sesion||"Sin sesión"));
+  [...set].forEach(s=>{ const o=document.createElement('option'); o.value=s; o.textContent=s; sel.appendChild(o); });
+  sel.value=cfg.fSession||""; document.getElementById('fFrom').value=cfg.fFrom||""; document.getElementById('fTo').value=cfg.fTo||"";
+}
+
+async function main(){
+  initControls(); syncFilterVisibility();
+  try{
+    ALL = await loadTrades();
+    fillSessions();
+    rerender();
+  }catch(e){ document.getElementById("root").innerHTML="<div class='err'>Error leyendo Notion: "+e.message+". Pulsa Recargar.</div>"; }
+}
+main();
+</script>
+</body>
+</html>
